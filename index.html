@@ -113,11 +113,30 @@
         }
         .save-btn { background: #111; color: white; border: none; padding: 18px; width: 100%; border-radius: 14px; font-weight: bold; font-size: 1.1rem; cursor: pointer; }
         .delete-link { background: none; border: none; font-size: 0.8rem; text-decoration: underline; margin-top: 25px; margin-bottom: 15px; cursor: pointer; }
+
+        /* ===== 2枚表示 ===== */
+        .pair-btn { position: absolute; left: 16px; font-size: 0.75rem; font-weight: 800; border: 1.5px solid var(--accent-pink); color: var(--accent-pink); background: #fff; border-radius: 14px; padding: 6px 11px; cursor: pointer; }
+        .pair-btn.on { background: var(--accent-pink); color: #fff; }
+        .pair-chk { width: 26px; height: 26px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.85); box-sizing: border-box; display: flex; align-items: center; justify-content: center; font-size: 0.85rem; font-weight: 900; color: #111; margin-right: 4px; flex-shrink: 0; }
+        .pair-chk.picked { background: #fff; border-color: #fff; }
+        .list-item.dim { opacity: 0.45; }
+        body.pair-mode .container { padding-bottom: 110px; }
+        #pairBar { display: none; position: fixed; left: 0; right: 0; bottom: 0; padding: 10px 15px calc(12px + env(safe-area-inset-bottom)); background: rgba(255,255,255,0.95); backdrop-filter: blur(10px); border-top: 1px solid #eee; z-index: 20; }
+        #pairHint { font-size: 0.75rem; color: #999; text-align: center; margin-bottom: 6px; }
+        #pairGo { background: #111; color: white; border: none; padding: 16px; width: 100%; border-radius: 14px; font-weight: bold; font-size: 1rem; cursor: pointer; }
+        #pairGo:disabled { background: #ccc; cursor: default; }
+        #pairView { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: #fff; z-index: 100; flex-direction: column; padding-bottom: env(safe-area-inset-bottom); box-sizing: border-box; }
+        #pairCards { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 4px 15px 15px; }
+        .pair-card { flex: 1; min-height: 0; border-radius: 24px; overflow: hidden; box-shadow: 0 10px 26px rgba(0,0,0,0.12); display: flex; flex-direction: column; background: #fff; }
+        .pair-name { height: 56px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 1.4rem; font-weight: 900; padding: 0 10px; text-align: center; }
+        .pair-barcode { flex: 1; min-height: 0; background: #fff; display: flex; justify-content: center; align-items: center; padding: 8px 20px; }
+        .pair-barcode svg { width: 100%; height: 100%; max-width: 300px; }
     </style>
 </head>
 <body>
 
     <div class="header">
+        <button class="pair-btn" id="pairToggle">2枚</button>
         <div class="header-title">MyC<span id="logo-a">a</span>rds.</div>
         <button class="plus-btn" id="addToggle">＋</button>
     </div>
@@ -151,6 +170,22 @@
         </div>
     </div>
 
+    <div id="pairBar">
+        <div id="pairHint"></div>
+        <button id="pairGo" disabled>2枚を並べて表示</button>
+    </div>
+
+    <div id="pairView">
+        <div class="detail-nav">
+            <div id="pairBackBtn" class="close-circle">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M18 6L6 18M6 6l12 12"/></svg>
+            </div>
+            <div style="font-weight:800; font-size:0.95rem; color:#888;">2枚表示</div>
+            <div style="width:40px;"></div>
+        </div>
+        <div id="pairCards"></div>
+    </div>
+
     <div id="detailView">
         <div class="detail-nav">
             <div id="backBtn" class="close-circle">
@@ -174,6 +209,9 @@
 // 詳細画面で開いているカードのnum（バーコード番号）を保持
 // numはユーザー入力値で実質ユニーク、かつJSONを経由しても型が変わらない文字列
 let currentCardNum = null;
+// 2枚表示モード
+let pairMode = false;
+let pairSel = []; // 選択中のバーコード番号（最大2）
 
 document.addEventListener("DOMContentLoaded", () => {
     displayList();
@@ -188,6 +226,12 @@ document.addEventListener("DOMContentLoaded", () => {
         document.getElementById("detailView").style.display = "none";
     });
     document.getElementById("deleteCardBtn").addEventListener("click", deleteCurrentCard);
+    document.getElementById("pairToggle").addEventListener("click", () => setPairMode(!pairMode));
+    document.getElementById("pairGo").addEventListener("click", openPair);
+    document.getElementById("pairBackBtn").addEventListener("click", () => {
+        document.getElementById("pairView").style.display = "none";
+        setPairMode(false);
+    });
 });
 
 // ドラッグ並び替えの初期化
@@ -217,6 +261,7 @@ function updateLogoColor() {
 function displayList() {
     const list = getList();
     const container = document.getElementById("cardList");
+    pairSel = pairSel.filter(n => list.some(c => c.num === n));
     container.innerHTML = "";
 
     if (list.length === 0) {
@@ -233,7 +278,7 @@ function displayList() {
         div.className = "list-item";
         div.style.backgroundColor = card.color;
         div.setAttribute("data-json", JSON.stringify(card));
-        div.addEventListener("click", () => openDetail(card));
+        div.addEventListener("click", () => { if (pairMode) togglePair(card.num); else openDetail(card); });
 
         const infoDiv = document.createElement("div");
         infoDiv.className = "card-info";
@@ -247,6 +292,14 @@ function displayList() {
         handle.addEventListener("click", e => e.stopPropagation());
 
         div.appendChild(infoDiv);
+        if (pairMode) {
+            const idx = pairSel.indexOf(card.num);
+            const chk = document.createElement("div");
+            chk.className = "pair-chk" + (idx >= 0 ? " picked" : "");
+            chk.textContent = idx >= 0 ? String(idx + 1) : "";
+            div.appendChild(chk);
+            if (idx < 0 && pairSel.length >= 2) div.classList.add("dim");
+        }
         div.appendChild(handle);
         container.appendChild(div);
     });
@@ -268,7 +321,11 @@ function openDetail(card) {
     // 削除ボタンの文字色をカードカラーに合わせる
     document.getElementById("deleteCardBtn").style.color = card.color;
 
-    const num = card.num;
+    renderBarcode("#barcode", card.num, 100, 18, 10);
+}
+
+// バーコード描画（target はセレクタ or SVG要素）
+function renderBarcode(target, num, height, fontSize, margin) {
     let formatType = "CODE128";
     let barWidth = 1.6;
     if (num.length === 8) { formatType = "EAN8"; barWidth = 2.2; }
@@ -276,22 +333,66 @@ function openDetail(card) {
     else if (num.length === 13) {
         // EAN-13はチェックデジット検証があるため、まず試してダメならCODE128で描画
         try {
-            JsBarcode("#barcode", num, { format: "EAN13", displayValue: true, width: 1.8, height: 100, fontSize: 18, margin: 10, background: "#ffffff" });
+            JsBarcode(target, num, { format: "EAN13", displayValue: true, width: 1.8, height: height, fontSize: fontSize, margin: margin, background: "#ffffff" });
             return;
         } catch(e) {
             formatType = "CODE128";
             barWidth = 1.6;
         }
     }
+    JsBarcode(target, num, { format: formatType, displayValue: true, width: barWidth, height: height, fontSize: fontSize, margin: margin, background: "#ffffff" });
+}
 
-    JsBarcode("#barcode", num, {
-        format: formatType,
-        displayValue: true,
-        width: barWidth,
-        height: 100,
-        fontSize: 18,
-        margin: 10,
-        background: "#ffffff"
+// 2枚表示モードの切替
+function setPairMode(on) {
+    pairMode = on;
+    pairSel = [];
+    document.getElementById("pairToggle").classList.toggle("on", on);
+    document.getElementById("pairBar").style.display = on ? "block" : "none";
+    document.body.classList.toggle("pair-mode", on);
+    toggleSection();
+    displayList();
+    updatePairBar();
+}
+
+// カードの選択/解除（3枚目を選ぶと古い方が外れる）
+function togglePair(num) {
+    const i = pairSel.indexOf(num);
+    if (i >= 0) pairSel.splice(i, 1);
+    else { if (pairSel.length >= 2) pairSel.shift(); pairSel.push(num); }
+    displayList();
+    updatePairBar();
+}
+
+function updatePairBar() {
+    document.getElementById("pairHint").textContent = pairSel.length + " / 2 枚選択中";
+    document.getElementById("pairGo").disabled = pairSel.length < 2;
+}
+
+// 2枚を縦に並べて表示
+function openPair() {
+    if (pairSel.length < 2) return;
+    const list = getList();
+    const box = document.getElementById("pairCards");
+    box.innerHTML = "";
+    document.getElementById("pairView").style.display = "flex";
+    pairSel.forEach(num => {
+        const card = list.find(c => c.num === num);
+        if (!card) return;
+        const wrap = document.createElement("div");
+        wrap.className = "pair-card";
+        const nm = document.createElement("div");
+        nm.className = "pair-name";
+        nm.style.background = card.color;
+        nm.textContent = card.name;
+        const bc = document.createElement("div");
+        bc.className = "pair-barcode";
+        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        bc.appendChild(svg);
+        wrap.appendChild(nm);
+        wrap.appendChild(bc);
+        box.appendChild(wrap);
+        renderBarcode(svg, card.num, 90, 16, 6);
     });
 }
 
